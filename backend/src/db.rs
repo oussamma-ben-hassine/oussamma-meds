@@ -201,6 +201,14 @@ pub fn init_db(db_path: &str, oussamma_base_url: &str) -> Result<Connection, Str
         );
 
         CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
+
+        CREATE TABLE IF NOT EXISTS quick_login_codes (
+            code TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         ",
     )
     .map_err(|e| format!("schema init failed: {e}"))?;

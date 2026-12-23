@@ -71,7 +71,13 @@ export default function App() {
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; caption: string } | null>(null);
   const [scheduledAlarmsCount, setScheduledAlarmsCount] = useState(0);
   const [serverUrlInput, setServerUrlInput] = useState(getApiBase() || DEFAULT_PROD_URL);
+  const [showServerCfg, setShowServerCfg] = useState(false);
   const [ssoError, setSsoError] = useState('');
+  const [loginMode, setLoginMode] = useState<'direct' | 'code'>('direct');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [quickCode, setQuickCode] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
 
   const notifiedAlertIdsRef = useRef<Set<number>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
@@ -410,11 +416,62 @@ export default function App() {
     );
   }
 
+  const handleDirectLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginEmail.trim() || !loginPassword) return;
+    setLoginBusy(true);
+    setSsoError('');
+    try {
+      const res = await apiFetch<{ token: string; user: User }>('/api/auth/direct-login', {
+        method: 'POST',
+        body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
+      });
+      setToken(res.token);
+      setUser(res.user);
+      setActivePatientId(res.user.id);
+      setLang(res.user.language === 'ar' ? 'ar' : 'fr');
+      setSeniorMode(res.user.senior_mode);
+      setVoiceEnabled(res.user.voice_enabled);
+      setLoginPassword('');
+    } catch (err: any) {
+      setSsoError(err.message || 'Identifiants incorrects.');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleQuickCodeLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (quickCode.replace(/\D/g, '').length !== 6) {
+      setSsoError(lang === 'ar' ? 'أدخل الرمز المكون من 6 أرقام' : 'Entrez le code à 6 chiffres.');
+      return;
+    }
+    setLoginBusy(true);
+    setSsoError('');
+    try {
+      const res = await apiFetch<{ token: string; user: User }>('/api/auth/quick-code-login', {
+        method: 'POST',
+        body: JSON.stringify({ code: quickCode.trim() }),
+      });
+      setToken(res.token);
+      setUser(res.user);
+      setActivePatientId(res.user.id);
+      setLang(res.user.language === 'ar' ? 'ar' : 'fr');
+      setSeniorMode(res.user.senior_mode);
+      setVoiceEnabled(res.user.voice_enabled);
+      setQuickCode('');
+    } catch (err: any) {
+      setSsoError(err.message || 'Code rapide invalide.');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
   if (!user) {
     return (
       <div className={`login-page ${seniorMode ? 'senior-mode' : ''}`}>
         <div className="login-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
             <div className="brand">
               <div className="brand-icon">
                 <Pill size={22} />
@@ -431,79 +488,194 @@ export default function App() {
             </button>
           </div>
 
-          <h1 style={{ margin: '0 0 8px', fontSize: '1.65rem' }}>{t(lang, 'loginTitle')}</h1>
-          <p style={{ color: 'var(--text-secondary)', marginTop: 0, marginBottom: 22 }}>
+          <h1 style={{ margin: '0 0 6px', fontSize: '1.55rem' }}>{t(lang, 'loginTitle')}</h1>
+          <p style={{ color: 'var(--text-secondary)', marginTop: 0, marginBottom: 18, fontSize: '0.94rem' }}>
             {t(lang, 'loginSubtitle')}
           </p>
+
+          {/* Direct Mode Switcher: Email/Password vs 6-Digit Senior Code */}
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${loginMode === 'direct' ? 'btn-primary' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => {
+                setLoginMode('direct');
+                setSsoError('');
+              }}
+            >
+              {lang === 'ar' ? 'حساب oussamma.tn' : 'Compte oussamma.tn'}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${loginMode === 'code' ? 'btn-success' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => {
+                setLoginMode('code');
+                setSsoError('');
+              }}
+            >
+              {lang === 'ar' ? '🔑 رمز سريع (6 أرقام)' : '🔑 Code rapide Senior'}
+            </button>
+          </div>
 
           {ssoError && (
             <div
               className="badge badge-danger"
-              style={{ width: '100%', padding: '10px 14px', borderRadius: 12, marginBottom: 14 }}
+              style={{ width: '100%', padding: '10px 14px', borderRadius: 12, marginBottom: 14, whiteSpace: 'normal' }}
             >
-              Erreur SSO : {ssoError}
+              {ssoError}
             </div>
           )}
 
-          {isNativeApp() && (
-            <div className="field">
-              <label>{t(lang, 'serverUrlLabel')}</label>
-              <div style={{ display: 'flex', gap: 8 }}>
+          {loginMode === 'direct' ? (
+            <form onSubmit={handleDirectLogin}>
+              <div className="field">
+                <label>{lang === 'ar' ? 'البريد الإلكتروني' : 'E-mail oussamma.tn'}</label>
                 <input
                   className="input"
-                  value={serverUrlInput}
-                  onChange={(e) => setServerUrlInput(e.target.value)}
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="oussama@oussamma.tn"
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
                 />
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setNativeServerUrl(serverUrlInput);
-                    loadBootstrap();
-                    showToast('URL serveur mise à jour.');
-                  }}
-                >
-                  OK
-                </button>
               </div>
-            </div>
+              <div className="field">
+                <label>{lang === 'ar' ? 'كلمة المرور' : 'Mot de passe'}</label>
+                <input
+                  className="input"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={loginBusy}
+                style={{ width: '100%', padding: '14px 18px', fontSize: '1.05rem' }}
+              >
+                {loginBusy
+                  ? '…'
+                  : lang === 'ar'
+                  ? 'دخول مباشر'
+                  : 'Connexion directe'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleQuickCodeLogin}>
+              <div className="field">
+                <label>
+                  {lang === 'ar'
+                    ? 'أدخل الرمز المكون من 6 أرقام (من هاتف العائلة)'
+                    : 'Entrez le code à 6 chiffres généré par un proche'}
+                </label>
+                <input
+                  className="input"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="123456"
+                  value={quickCode}
+                  onChange={(e) => setQuickCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  style={{
+                    fontSize: '2rem',
+                    fontWeight: 900,
+                    letterSpacing: '0.28em',
+                    textAlign: 'center',
+                  }}
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn btn-success"
+                disabled={loginBusy}
+                style={{ width: '100%', padding: '16px 18px', fontSize: '1.12rem' }}
+              >
+                {loginBusy
+                  ? '…'
+                  : lang === 'ar'
+                  ? '✅ دخول فوري'
+                  : '✅ Valider le code'}
+              </button>
+            </form>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* Secondary OIDC SSO button */}
+          <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {(bootstrap?.sso_providers || [
               { slug: 'oussamma', name: 'oussamma.tn', provider_type: 'oussamma', is_primary: true, configured: true },
             ]).map((p) => (
               <button
                 key={p.slug}
-                className="btn btn-primary"
-                style={{ width: '100%', padding: '15px 18px', fontSize: '1.08rem' }}
+                type="button"
+                className="btn btn-soft"
+                style={{ width: '100%' }}
                 disabled={!p.configured}
                 onClick={() => startSsoLogin(p.slug)}
               >
-                <Shield size={20} />
+                <Shield size={18} />
                 {p.configured
-                  ? `${t(lang, 'loginWithSso')} ${p.name}`
+                  ? `${t(lang, 'loginWithSso')} ${p.name} (SSO)`
                   : `${p.name} — ${t(lang, 'ssoNotConfigured')}`}
               </button>
             ))}
+
+            {bootstrap?.apk_available && !isNativeApp() && (
+              <a
+                href="/api/download/apk"
+                download="oussamma-meds.apk"
+                className="btn btn-sm"
+                style={{ width: '100%' }}
+              >
+                <Download size={16} />
+                {t(lang, 'downloadApk')}
+              </a>
+            )}
           </div>
 
-          {bootstrap?.apk_available && !isNativeApp() && (
-            <a
-              href="/api/download/apk"
-              download="oussamma-meds.apk"
-              className="btn btn-soft"
-              style={{ width: '100%', marginTop: 14 }}
-            >
-              <Download size={18} />
-              {t(lang, 'downloadApk')}
-            </a>
+          {isNativeApp() && (
+            <div style={{ marginTop: 12, textAlign: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setShowServerCfg((v) => !v)}
+                style={{ fontSize: '0.78rem' }}
+              >
+                ⚙️ {showServerCfg ? 'Masquer serveur' : 'Changer de serveur'}
+              </button>
+              {showServerCfg && (
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <input
+                    className="input"
+                    value={serverUrlInput}
+                    onChange={(e) => setServerUrlInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setNativeServerUrl(serverUrlInput);
+                      loadBootstrap();
+                      showToast('URL serveur mise à jour.');
+                    }}
+                  >
+                    OK
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           {bootstrap?.allow_dev_sandbox && (
             <div
               style={{
-                marginTop: 22,
-                paddingTop: 18,
+                marginTop: 18,
+                paddingTop: 14,
                 borderTop: '1px solid var(--border-subtle)',
               }}
             >

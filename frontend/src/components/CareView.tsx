@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   FileText,
+  KeyRound,
   PhoneCall,
   Pill,
   Printer,
@@ -51,6 +52,10 @@ export const CareView: React.FC<Props> = ({
   const [copied, setCopied] = useState(false);
   const [report, setReport] = useState<HistoryResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  const [newSeniorName, setNewSeniorName] = useState('');
+  const [newSeniorPhone, setNewSeniorPhone] = useState('');
+  const [newSeniorLang, setNewSeniorLang] = useState<Lang>('fr');
+  const [generatedCode, setGeneratedCode] = useState<{ code: string; name: string } | null>(null);
 
   const unresolvedAlerts = alerts.filter((a) => a.status !== 'resolved');
 
@@ -314,6 +319,26 @@ export const CareView: React.FC<Props> = ({
                       {t(lang, 'callNow')}
                     </a>
                   )}
+                  <button
+                    className="btn btn-sm"
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch<{ code: string; patient_name: string }>(
+                          '/api/auth/quick-code',
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({ patient_id: card.patient.id }),
+                          },
+                        );
+                        setGeneratedCode({ code: res.code, name: res.patient_name });
+                      } catch (err: any) {
+                        onToast(err.message);
+                      }
+                    }}
+                  >
+                    <KeyRound size={15} />
+                    Code téléphone
+                  </button>
                 </div>
               </div>
             ))}
@@ -331,6 +356,7 @@ export const CareView: React.FC<Props> = ({
             gap: 10,
             flexWrap: 'wrap',
             alignItems: 'flex-end',
+            marginBottom: 14,
           }}
         >
           <div style={{ flex: '1 1 180px' }}>
@@ -358,6 +384,106 @@ export const CareView: React.FC<Props> = ({
             <UserPlus size={18} />
             {t(lang, 'btnFollow')}
           </button>
+        </form>
+
+        {/* Create Senior Profile & Generate 6-digit Pairing Code */}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!newSeniorName.trim()) return;
+            setBusy(true);
+            try {
+              const res = await apiFetch<{ code: string; patient_name: string }>(
+                '/api/auth/quick-code',
+                {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    new_patient_name: newSeniorName.trim(),
+                    new_patient_phone: newSeniorPhone.trim(),
+                    new_patient_language: newSeniorLang,
+                    relation_label: newSeniorName.trim(),
+                  }),
+                },
+              );
+              setGeneratedCode({ code: res.code, name: res.patient_name });
+              setNewSeniorName('');
+              setNewSeniorPhone('');
+              await onRefresh();
+            } catch (err: any) {
+              onToast(err.message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          style={{
+            background: 'var(--bg-surface)',
+            padding: 16,
+            borderRadius: 16,
+            border: '1.5px dashed var(--accent)',
+          }}
+        >
+          <div style={{ fontWeight: 800, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <KeyRound size={18} color="var(--accent)" />
+            Connecter le téléphone d’un proche (sans mot de passe — code à 6 chiffres)
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div style={{ flex: '1 1 160px' }}>
+              <label style={{ fontSize: '0.82rem', fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                Prénom / Nom (ex: Papa)
+              </label>
+              <input
+                className="input"
+                placeholder="Papa"
+                value={newSeniorName}
+                onChange={(e) => setNewSeniorName(e.target.value)}
+              />
+            </div>
+            <div style={{ flex: '1 1 160px' }}>
+              <label style={{ fontSize: '0.82rem', fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                Téléphone (pour l’appel direct)
+              </label>
+              <input
+                className="input"
+                placeholder="+216 XX XXX XXX"
+                value={newSeniorPhone}
+                onChange={(e) => setNewSeniorPhone(e.target.value)}
+              />
+            </div>
+            <div style={{ flex: '0 1 120px' }}>
+              <label style={{ fontSize: '0.82rem', fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                Langue
+              </label>
+              <select
+                value={newSeniorLang}
+                onChange={(e) => setNewSeniorLang(e.target.value as Lang)}
+              >
+                <option value="fr">Français</option>
+                <option value="ar">العربية</option>
+              </select>
+            </div>
+            <button className="btn btn-success" type="submit" disabled={busy}>
+              <KeyRound size={18} />
+              Créer & Générer le code
+            </button>
+          </div>
+
+          {generatedCode && (
+            <div
+              style={{
+                marginTop: 14,
+                padding: 14,
+                borderRadius: 14,
+                background: 'var(--bg-elevated)',
+                border: '2px solid var(--success)',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                Code à saisir sur le téléphone de <strong>{generatedCode.name}</strong> (onglet « 🔑 Code rapide Senior ») :
+              </div>
+              <div className="invite-code-box">{generatedCode.code}</div>
+            </div>
+          )}
         </form>
       </div>
 

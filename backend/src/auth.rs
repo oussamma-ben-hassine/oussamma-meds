@@ -618,3 +618,240 @@ pub async fn update_me_handler(
 
     Ok(Json(u))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct DirectLoginInput {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ParentLoginResp {
+    user: Option<ParentUserObj>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ParentUserObj {
+    email: String,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    avatar_url: String,
+    #[serde(default)]
+    roles: Vec<String>,
+}
+
+/// Direct login inside the app (Android APK & Web) using oussamma.tn email + password.
+pub async fn direct_login_handler(
+    State(state): State<AppState>,
+    Json(input): Json<DirectLoginInput>,
+) -> ApiResult<serde_json::Value> {
+    let email = input.email.trim().to_lowercase();
+    if email.is_empty() || input.password.is_empty() {
+        return Err(api_error(StatusCode::BAD_REQUEST, "E-mail et mot de passe requis."));
+    }
+
+    let login_url = format!(
+        "{}/api/auth/login",
+        state.oussamma_base_url.trim_end_matches('/')
+    );
+    let resp = state
+        .http_client
+        .post(&login_url)
+        .json(&json!({ "email": email, "password": input.password }))
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| api_error(StatusCode::BAD_GATEWAY, format!("Erreur connexion oussamma.tn: {e}")))?;
+
+    let status = resp.status();
+    let parsed: ParentLoginResp = resp
+        .json()
+        .await
+        .map_err(|_| api_error(StatusCode::BAD_GATEWAY, "Réponse invalide de oussamma.tn."))?;
+
+    if !status.is_success() {
+        return Err(api_error(
+            StatusCode::UNAUTHORIZED,
+            parsed.error.unwrap_or_else(|| "Identifiants oussamma.tn incorrects.".to_string()),
+        ));
+    }
+
+    let Some(pu) = parsed.user else {
+        return Err(api_error(StatusCode::UNAUTHORIZED, "Utilisateur oussamma.tn introuvable."));
+    };
+
+    let user = {
+        let conn = state.db.lock().map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+        upsert_sso_user(
+            &conn,
+            &pu.email,
+            &pu.display_name,
+            &pu.avatar_url,
+            "oussamma",
+            "",
+            pu.roles,
+            &state.superadmin_email,
+        )
+        .map_err(db_err)?
+    };
+
+    let token = create_session_jwt(user.id, &user.email, &state.jwt_secret)
+        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    Ok(Json(json!({ "token": token, "user": user })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateQuickCodeInput {
+    pub patient_id: Option<i64>,
+    #[serde(default)]
+    pub new_patient_name: String,
+    #[serde(default)]
+    pub new_patient_phone: String,
+    #[serde(default)]
+    pub new_patient_language: String,
+    #[serde(default)]
+    pub relation_label: String,
+}
+
+fn generate_6digit_code() -> String {
+    let mut b = [0u8; 4];
+    OsRng.fill_bytes(&mut b);
+    let n = u32::from_le_bytes(b) % 900_000 + 100_000;
+    format!("{n:06}")
+}
+
+/// Generates a 6-digit pairing code (valid 24h) for an elderly patient's Android phone,
+/// optionally creating a dedicated patient profile linked to the caller.
+pub async fn create_quick_code_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(input): Json<CreateQuickCodeInput>,
+) -> ApiResult<serde_json::Value> {
+    let conn = state.db.lock().map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+
+    let target_patient_id = if let Some(pid) = input.patient_id {
+        let (_, can_edit) = crate::db::patient_access(&conn, &auth.user, pid);
+        if !can_edit {
+            return Err(api_error(StatusCode::FORBIDDEN, "Accès refusé pour ce patient."));
+        }
+        pid
+    } else if !input.new_patient_name.trim().is_empty() {
+        let slug_rand = random_b64(4).to_lowercase();
+        let synthetic_email = format!("senior-{slug_rand}@meds.oussamma.tn");
+        let lang = if input.new_patient_language == "ar" { "ar" } else { "fr" };
+        let created = upsert_sso_user(
+            &conn,
+            &synthetic_email,
+            input.new_patient_name.trim(),
+            "",
+            "quick-code",
+            "",
+            vec!["user".to_string()],
+            &state.superadmin_email,
+        )
+        .map_err(db_err)?;
+        let _ = conn.execute(
+            "UPDATE users SET phone = ?1, language = ?2, senior_mode = 1, voice_enabled = 1 WHERE id = ?3",
+            params![input.new_patient_phone.trim(), lang, created.id],
+        );
+        let rel = if input.relation_label.trim().is_empty() {
+            "Papa".to_string()
+        } else {
+            input.relation_label.trim().to_string()
+        };
+        let now = Utc::now().to_rfc3339();
+        let _ = conn.execute(
+            "INSERT INTO care_links (patient_id, caregiver_id, caregiver_email, relation_label, can_edit, alert_enabled, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, 1, 1, 'active', ?5)",
+            params![created.id, auth.user.id, auth.user.email, rel, now],
+        );
+        created.id
+    } else {
+        auth.user.id
+    };
+
+    let patient = load_user_by_id(&conn, target_patient_id)
+        .map_err(db_err)?
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Patient introuvable."))?;
+
+    let mut code = generate_6digit_code();
+    for _ in 0..8 {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM quick_login_codes WHERE code = ?1",
+                params![code],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if exists == 0 {
+            break;
+        }
+        code = generate_6digit_code();
+    }
+
+    let now = Utc::now();
+    let expires_at = (now + Duration::hours(24)).to_rfc3339();
+    conn.execute(
+        "INSERT INTO quick_login_codes (code, user_id, created_by, expires_at, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![code, patient.id, auth.user.id, expires_at, now.to_rfc3339()],
+    )
+    .map_err(db_err)?;
+
+    Ok(Json(json!({
+        "code": code,
+        "patient_id": patient.id,
+        "patient_name": patient.display_name,
+        "expires_at": expires_at,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct QuickCodeLoginInput {
+    pub code: String,
+}
+
+pub async fn quick_code_login_handler(
+    State(state): State<AppState>,
+    Json(input): Json<QuickCodeLoginInput>,
+) -> ApiResult<serde_json::Value> {
+    let clean: String = input.code.chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean.len() != 6 {
+        return Err(api_error(StatusCode::BAD_REQUEST, "Entrez le code à 6 chiffres."));
+    }
+
+    let conn = state.db.lock().map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT user_id, expires_at FROM quick_login_codes WHERE code = ?1",
+            params![clean],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db_err)?;
+
+    let Some((user_id, expires_at)) = row else {
+        return Err(api_error(StatusCode::UNAUTHORIZED, "Code rapide invalide ou déjà utilisé."));
+    };
+
+    let _ = conn.execute("DELETE FROM quick_login_codes WHERE code = ?1", params![clean]);
+
+    if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(&expires_at) {
+        if Utc::now() > exp.with_timezone(&Utc) {
+            return Err(api_error(StatusCode::UNAUTHORIZED, "Code rapide expiré. Générez-en un nouveau."));
+        }
+    }
+
+    let user = load_user_by_id(&conn, user_id)
+        .map_err(db_err)?
+        .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "Compte introuvable."))?;
+
+    let token = create_session_jwt(user.id, &user.email, &state.jwt_secret)
+        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    Ok(Json(json!({ "token": token, "user": user })))
+}
+

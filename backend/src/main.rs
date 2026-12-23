@@ -208,6 +208,9 @@ async fn main() {
         // Auth & Profile
         .route("/auth/sso/{slug}/start", get(auth::sso_start_handler))
         .route("/auth/sso/{slug}/callback", get(auth::sso_callback_handler))
+        .route("/auth/direct-login", post(auth::direct_login_handler))
+        .route("/auth/quick-code", post(auth::create_quick_code_handler))
+        .route("/auth/quick-code-login", post(auth::quick_code_login_handler))
         .route("/auth/dev-sandbox", post(auth::dev_sandbox_handler))
         .route("/auth/me", get(auth::get_me_handler).put(auth::update_me_handler))
         // Medications & Photos
