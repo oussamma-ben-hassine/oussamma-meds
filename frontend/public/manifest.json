@@ -1,0 +1,17 @@
+{
+  "name": "Oussamma Meds — Suivi Médicaments",
+  "short_name": "Oussamma Meds",
+  "description": "Rappels précis des médicaments avec photo, audio et suivi famille",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f3ee",
+  "theme_color": "#145374",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

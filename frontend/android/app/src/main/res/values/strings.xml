@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Oussamma Meds</string>
+    <string name="title_activity_main">Oussamma Meds</string>
+    <string name="package_name">tn.oussamma.meds</string>
+    <string name="custom_url_scheme">tn.oussamma.meds</string>
+</resources>

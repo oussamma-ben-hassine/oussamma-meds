@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/api.ts","./src/i18n.ts","./src/main.tsx","./src/native.ts","./src/types.ts","./src/components/AdminView.tsx","./src/components/AppSettingsView.tsx","./src/components/CareView.tsx","./src/components/MedicationsView.tsx","./src/components/PillAvatar.tsx","./src/components/TodayView.tsx"],"version":"5.7.3"}

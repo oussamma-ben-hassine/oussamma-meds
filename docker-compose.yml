@@ -1,0 +1,34 @@
+services:
+  oussamma-meds:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    expose:
+      - "8098"
+    environment:
+      - PORT=8098
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://meds.oussamma.tn}
+      - OUSSAMMA_BASE_URL=${OUSSAMMA_BASE_URL:-https://oussamma.tn}
+      - JWT_SECRET=${JWT_SECRET:-change-me-meds-oussamma-jwt-secret-key-min-32-chars}
+      - DATABASE_PATH=/app/data/meds.db
+      - PHOTOS_DIR=/app/data/photos
+      - APK_DIR=/app/apk
+      - FRONTEND_DIST=/app/frontend_dist
+      - OUSSAMMA_SSO_CLIENT_ID=${OUSSAMMA_SSO_CLIENT_ID:-}
+      - OUSSAMMA_SSO_CLIENT_SECRET=${OUSSAMMA_SSO_CLIENT_SECRET:-}
+      - OUSSAMMA_SYNC_CLIENT_ID=${OUSSAMMA_SYNC_CLIENT_ID:-}
+      - OUSSAMMA_SYNC_CLIENT_SECRET=${OUSSAMMA_SYNC_CLIENT_SECRET:-}
+      - SUPERADMIN_EMAIL=${SUPERADMIN_EMAIL:-oussama@oussamma.tn}
+      - ALLOW_DEV_SANDBOX=${ALLOW_DEV_SANDBOX:-false}
+    volumes:
+      - meds_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8098/api/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  meds_data:
