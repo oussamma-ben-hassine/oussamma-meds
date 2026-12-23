@@ -281,6 +281,7 @@ async fn main() {
     let static_service = ServeDir::new(&frontend_dist).not_found_service(ServeFile::new(index_html));
 
     let app = Router::new()
+        .route("/callback", get(auth::sso_callback_oussamma_handler))
         .nest("/api", api)
         .fallback_service(static_service)
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))

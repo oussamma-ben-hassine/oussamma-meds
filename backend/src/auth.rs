@@ -138,11 +138,26 @@ impl FromRequestParts<AppState> for SuperAdmin {
 }
 
 pub fn redirect_uri_for_slug(public_base_url: &str, slug: &str) -> String {
+    if slug == "oussamma" {
+        if let Ok(custom) = std::env::var("OUSSAMMA_SSO_REDIRECT_URI") {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
     format!(
         "{}/api/auth/sso/{}/callback",
         public_base_url.trim_end_matches('/'),
         slug
     )
+}
+
+pub async fn sso_callback_oussamma_handler(
+    state: State<AppState>,
+    q: Query<SsoCallbackQuery>,
+) -> Response {
+    sso_callback_handler(state, Path("oussamma".to_string()), q).await
 }
 
 fn load_provider_by_slug(conn: &rusqlite::Connection, slug: &str) -> Result<Option<SsoProvider>, String> {
