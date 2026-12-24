@@ -22,12 +22,24 @@ struct NewAlertToNotify {
     recipient_user_ids: Vec<i64>,
 }
 
-/// Runs every 30 seconds in the background to detect overdue doses and alert caregivers.
+/// Runs every 30 seconds in the background to:
+/// 1) Send exact-time Web Push reminders to patients (0..2 min of scheduled time)
+/// 2) Detect overdue doses past grace period and alert caregivers + super-admins.
 pub fn spawn_alert_scheduler(state: AppState) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        let mut sent_patient_reminders: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         loop {
             interval.tick().await;
+            let due_now_reminders = scan_due_now_reminders(&state, &mut sent_patient_reminders);
+            for (patient_id, payload) in due_now_reminders {
+                let _ = send_push_to_users(&state, &[patient_id], &payload).await;
+            }
+            if sent_patient_reminders.len() > 2000 {
+                sent_patient_reminders.clear();
+            }
+
             let to_notify = scan_overdue_doses(&state);
             for item in to_notify {
                 state.emit_event(
@@ -64,6 +76,89 @@ pub fn spawn_alert_scheduler(state: AppState) {
             }
         }
     });
+}
+
+fn scan_due_now_reminders(
+    state: &AppState,
+    sent_keys: &mut std::collections::HashSet<String>,
+) -> Vec<(i64, serde_json::Value)> {
+    let mut out = Vec::new();
+    let Ok(conn) = state.db.lock() else {
+        return out;
+    };
+    let Ok(users) = load_all_users(&conn) else {
+        return out;
+    };
+    let now_utc = Utc::now();
+
+    for patient in &users {
+        let Ok(meds) = load_patient_medications(&conn, patient.id) else {
+            continue;
+        };
+        if meds.is_empty() {
+            continue;
+        }
+        let tz = parse_tz(&patient.timezone);
+        let now_local = now_utc.with_timezone(&tz);
+        let today = now_local.date_naive();
+        let today_str = today.format("%Y-%m-%d").to_string();
+        let wd = today.weekday().number_from_monday() as i32;
+        let now_naive = now_local.naive_local();
+
+        for med in meds.into_iter().filter(|m| m.active) {
+            if !med.days_of_week.is_empty() && !med.days_of_week.contains(&wd) {
+                continue;
+            }
+            for time_str in &med.schedule_times {
+                let Ok(t) = NaiveTime::parse_from_str(time_str, "%H:%M") else {
+                    continue;
+                };
+                let sched_dt = NaiveDateTime::new(today, t);
+                let delta = (now_naive - sched_dt).num_minutes();
+                if !(0..=2).contains(&delta) {
+                    continue;
+                }
+                let key = format!("{}:{}:{}", med.id, today_str, time_str);
+                if sent_keys.contains(&key) {
+                    continue;
+                }
+                let has_log: Option<i64> = conn
+                    .query_row(
+                        "SELECT id FROM dose_logs WHERE medication_id = ?1 AND scheduled_date = ?2 AND scheduled_time = ?3",
+                        params![med.id, today_str, time_str],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten();
+                if has_log.is_some() {
+                    continue;
+                }
+                sent_keys.insert(key.clone());
+                let title = if patient.language == "ar" {
+                    format!("💊 حان وقت الدواء ({time_str}) — {}", med.name)
+                } else {
+                    format!("💊 Médicament {time_str} — {}", med.name)
+                };
+                let body = if med.instructions.is_empty() {
+                    med.dosage_label.clone()
+                } else {
+                    format!("{} · {}", med.dosage_label, med.instructions)
+                };
+                out.push((
+                    patient.id,
+                    json!({
+                        "title": title,
+                        "body": body,
+                        "tag": format!("meds-due-{key}"),
+                        "url": "/",
+                        "urgency": "high",
+                    }),
+                ));
+            }
+        }
+    }
+    out
 }
 
 fn scan_overdue_doses(state: &AppState) -> Vec<NewAlertToNotify> {

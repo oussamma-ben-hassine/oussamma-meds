@@ -22,14 +22,19 @@ import {
   setNativeServerUrl,
   setToken,
 } from './api';
-import { t } from './i18n';
+import { buildSpokenReminder, t } from './i18n';
 import {
   fireCaregiverLateNotification,
+  getNativeAlarmStatus,
   initNativeNotifications,
+  NativeAlarmStatus,
+  openExactAlarmSettings,
   playChime,
+  registerAppResumeListener,
   registerDeepLinkAuthListener,
   speakText,
   startSsoLogin,
+  subscribeWebPush,
   syncNativeAlarms,
 } from './native';
 import {
@@ -78,8 +83,10 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [quickCode, setQuickCode] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  const [alarmStatus, setAlarmStatus] = useState<NativeAlarmStatus | null>(null);
 
   const notifiedAlertIdsRef = useRef<Set<number>>(new Set());
+  const notifiedSlotsRef = useRef<Set<string>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -195,7 +202,10 @@ export default function App() {
 
       // Keep Android exact offline alarms synced for logged-in patient
       if (isNativeApp()) {
-        syncNativeAlarms(user.id, lang).then(setScheduledAlarmsCount);
+        syncNativeAlarms(user.id, lang).then(async (cnt) => {
+          setScheduledAlarmsCount(cnt);
+          setAlarmStatus(await getNativeAlarmStatus());
+        });
       }
     } catch (err: any) {
       if (err.message === 'UNAUTHORIZED') {
@@ -212,9 +222,10 @@ export default function App() {
     }
   }, [user, targetPatientId, refreshPatientData]);
 
-  // Native Android notification channels + quick-taken action listener
+  // Native Android notification channels + quick-taken action listener + resume refresh
   useEffect(() => {
     if (!user || !isNativeApp()) return;
+    let active = true;
     initNativeNotifications(async (medId, date, time) => {
       try {
         await apiFetch('/api/doses/confirm', {
@@ -230,8 +241,57 @@ export default function App() {
       } catch {
         // ignore
       }
+    }).then(async () => {
+      if (!active) return;
+      const cnt = await syncNativeAlarms(user.id, lang);
+      if (!active) return;
+      setScheduledAlarmsCount(cnt);
+      setAlarmStatus(await getNativeAlarmStatus());
     });
-  }, [user, refreshPatientData]);
+
+    const unsubResume = registerAppResumeListener(() => {
+      refreshPatientData();
+    });
+
+    return () => {
+      active = false;
+      unsubResume();
+    };
+  }, [user, lang, refreshPatientData]);
+
+  // Foreground chime & voice reminder when a dose reaches its exact scheduled minute
+  useEffect(() => {
+    if (!user || !schedule || schedule.patient.id !== user.id) return;
+    const checkDue = () => {
+      for (const slot of schedule.slots) {
+        if (
+          (slot.status === 'due_now' || slot.status === 'overdue') &&
+          slot.minutes_delta >= 0 &&
+          slot.minutes_delta <= 2 &&
+          !notifiedSlotsRef.current.has(slot.slot_key)
+        ) {
+          notifiedSlotsRef.current.add(slot.slot_key);
+          playChime(true);
+          if (voiceEnabled) {
+            speakText(
+              buildSpokenReminder(
+                lang,
+                slot.medication_name,
+                slot.dosage_label,
+                slot.scheduled_time,
+                slot.instructions,
+              ),
+              lang,
+            );
+          }
+          showToast(`💊 ${slot.scheduled_time} — ${slot.medication_name}`);
+        }
+      }
+    };
+    checkDue();
+    const id = window.setInterval(checkDue, 15000);
+    return () => window.clearInterval(id);
+  }, [user, schedule, voiceEnabled, lang, showToast]);
 
   // Real-time SSE stream + 30s fallback refresh for caregiver late alerts & live schedule
   useEffect(() => {
@@ -795,6 +855,49 @@ export default function App() {
       </header>
 
       <main className="main-container">
+        {/* Android Exact Alarm Permission Banner */}
+        {isNativeApp() && alarmStatus && (!alarmStatus.notificationsGranted || !alarmStatus.exactAlarmGranted) && (
+          <div
+            className="card no-print"
+            style={{
+              marginBottom: 14,
+              borderColor: 'var(--warning)',
+              background: 'var(--warning-soft)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>
+              ⚠️{' '}
+              {!alarmStatus.notificationsGranted
+                ? lang === 'ar'
+                  ? 'فعّل إذن الإشعارات لتصل التنبيهات والهاتف مغلق.'
+                  : 'Autorisez les notifications pour recevoir vos rappels même écran verrouillé.'
+                : lang === 'ar'
+                ? 'فعّل إذن "المنبهات والتذكيرات الدقيقة" حتى لا يتأخر التنبيه.'
+                : 'Autorisez « Alarmes et rappels exacts » dans Android pour sonner à l’heure précise.'}
+            </div>
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={async () => {
+                if (!alarmStatus.notificationsGranted) {
+                  await subscribeWebPush();
+                } else {
+                  await openExactAlarmSettings();
+                }
+                const cnt = await syncNativeAlarms(user.id, lang);
+                setScheduledAlarmsCount(cnt);
+                setAlarmStatus(await getNativeAlarmStatus());
+              }}
+            >
+              🔔 {lang === 'ar' ? 'تفعيل الآن' : 'Autoriser maintenant'}
+            </button>
+          </div>
+        )}
+
         {/* Global Active Late Alert Top Strip for Caregivers */}
         {unresolvedAlertsCount > 0 && tab !== 'care' && (
           <div

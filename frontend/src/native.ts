@@ -95,14 +95,18 @@ export function registerDeepLinkAuthListener(onToken: (jwt: string) => void): ()
   };
 }
 
-/** Initialize Android notification channels & action buttons */
-export async function initNativeNotifications(
-  onQuickTaken: (medId: number, date: string, time: string) => void,
+let channelsReadyPromise: Promise<boolean> | null = null;
+
+async function ensureChannelsAndPermissions(
+  onQuickTaken?: (medId: number, date: string, time: string) => void,
 ): Promise<boolean> {
   if (!isNativeApp()) return false;
   try {
-    const perm = await LocalNotifications.requestPermissions();
-    if (perm.display !== 'granted') return false;
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') {
+      const req = await LocalNotifications.requestPermissions();
+      if (req.display !== 'granted') return false;
+    }
 
     await LocalNotifications.createChannel({
       id: ALARM_CHANNEL_ID,
@@ -136,27 +140,30 @@ export async function initNativeNotifications(
       ],
     }).catch(() => {});
 
-    await LocalNotifications.addListener('localNotificationActionPerformed', (evt) => {
-      const extra = evt.notification.extra || {};
-      if (evt.actionId === 'taken' && extra.medication_id && extra.scheduled_date && extra.scheduled_time) {
-        onQuickTaken(Number(extra.medication_id), String(extra.scheduled_date), String(extra.scheduled_time));
-      } else if (evt.actionId === 'snooze' && extra.medication_name) {
-        const snoozeAt = new Date(Date.now() + 5 * 60 * 1000);
-        LocalNotifications.schedule({
-          notifications: [
-            {
-              id: Math.floor(Math.random() * 900000) + 100000,
-              title: `⏰ Rappel : ${extra.medication_name}`,
-              body: `${extra.dosage_label || ''} — Appuyez après avoir pris la dose.`,
-              channelId: ALARM_CHANNEL_ID,
-              actionTypeId: 'MED_REMINDER_ACTIONS',
-              schedule: { at: snoozeAt, allowWhileIdle: true },
-              extra,
-            },
-          ],
-        }).catch(() => {});
-      }
-    });
+    if (onQuickTaken) {
+      await LocalNotifications.removeAllListeners().catch(() => {});
+      await LocalNotifications.addListener('localNotificationActionPerformed', (evt) => {
+        const extra = evt.notification.extra || {};
+        if (evt.actionId === 'taken' && extra.medication_id && extra.scheduled_date && extra.scheduled_time) {
+          onQuickTaken(Number(extra.medication_id), String(extra.scheduled_date), String(extra.scheduled_time));
+        } else if (evt.actionId === 'snooze' && extra.medication_name) {
+          const snoozeAt = new Date(Date.now() + 5 * 60 * 1000);
+          LocalNotifications.schedule({
+            notifications: [
+              {
+                id: Math.floor(Math.random() * 900000) + 100000,
+                title: `⏰ Rappel : ${extra.medication_name}`,
+                body: `${extra.dosage_label || ''} — Appuyez après avoir pris la dose.`,
+                channelId: ALARM_CHANNEL_ID,
+                actionTypeId: 'MED_REMINDER_ACTIONS',
+                schedule: { at: snoozeAt, allowWhileIdle: true },
+                extra,
+              },
+            ],
+          }).catch(() => {});
+        }
+      });
+    }
 
     return true;
   } catch {
@@ -164,15 +171,108 @@ export async function initNativeNotifications(
   }
 }
 
+/** Initialize Android notification channels & action buttons */
+export async function initNativeNotifications(
+  onQuickTaken: (medId: number, date: string, time: string) => void,
+): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  channelsReadyPromise = ensureChannelsAndPermissions(onQuickTaken);
+  return channelsReadyPromise;
+}
+
+export interface NativeAlarmStatus {
+  notificationsGranted: boolean;
+  exactAlarmGranted: boolean;
+  pendingCount: number;
+}
+
+export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
+  if (!isNativeApp()) {
+    return { notificationsGranted: false, exactAlarmGranted: false, pendingCount: 0 };
+  }
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    let exactGranted = true;
+    try {
+      const exact = await LocalNotifications.checkExactNotificationSetting();
+      exactGranted = exact.exact_alarm === 'granted';
+    } catch {
+      exactGranted = true;
+    }
+    const pending = await LocalNotifications.getPending().catch(() => ({ notifications: [] }));
+    return {
+      notificationsGranted: perm.display === 'granted',
+      exactAlarmGranted: exactGranted,
+      pendingCount: pending.notifications.length,
+    };
+  } catch {
+    return { notificationsGranted: false, exactAlarmGranted: false, pendingCount: 0 };
+  }
+}
+
+export async function openExactAlarmSettings(): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await LocalNotifications.changeExactNotificationSetting();
+    return res.exact_alarm === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function scheduleTestAlarm5s(lang: Lang): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const ok = await (channelsReadyPromise || ensureChannelsAndPermissions());
+    if (!ok) return false;
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: 999991,
+          title:
+            lang === 'ar'
+              ? '💊 تجربة تنبيه أدويتي'
+              : '💊 Test alarme Oussamma Meds',
+          body:
+            lang === 'ar'
+              ? 'التنبيهات الدقيقة تعمل بنجاح حتى والهاتف مقفل!'
+              : 'Les alarmes exactes fonctionnent même écran verrouillé !',
+          channelId: ALARM_CHANNEL_ID,
+          actionTypeId: 'MED_REMINDER_ACTIONS',
+          schedule: {
+            at: new Date(Date.now() + 5000),
+            allowWhileIdle: true,
+          },
+        },
+      ],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function registerAppResumeListener(onResume: () => void): () => void {
+  if (!isNativeApp()) return () => {};
+  let removeFn: (() => void) | null = null;
+  CapApp.addListener('appStateChange', (state) => {
+    if (state.isActive) {
+      onResume();
+    }
+  }).then((handle) => {
+    removeFn = () => handle.remove();
+  });
+  return () => {
+    if (removeFn) removeFn();
+  };
+}
+
 /** Sync the next 7 days of exact medication alarms onto Android LocalNotifications */
 export async function syncNativeAlarms(patientId: number, lang: Lang): Promise<number> {
   if (!isNativeApp()) return 0;
   try {
-    const perm = await LocalNotifications.checkPermissions();
-    if (perm.display !== 'granted') {
-      const req = await LocalNotifications.requestPermissions();
-      if (req.display !== 'granted') return 0;
-    }
+    const ok = await (channelsReadyPromise || ensureChannelsAndPermissions());
+    if (!ok) return 0;
 
     const upcoming = await apiFetch<UpcomingAlarmItem[]>(
       `/api/patients/${patientId}/upcoming-alarms`,
@@ -215,7 +315,8 @@ export async function syncNativeAlarms(patientId: number, lang: Lang): Promise<n
       })),
     });
 
-    return upcoming.length;
+    const after = await LocalNotifications.getPending().catch(() => ({ notifications: [] }));
+    return after.notifications.length || upcoming.length;
   } catch {
     return 0;
   }

@@ -11,7 +11,14 @@ import {
 } from 'lucide-react';
 import { apiFetch, getApiBase, isNativeApp } from '../api';
 import { t } from '../i18n';
-import { playChime, speakText, subscribeWebPush, syncNativeAlarms } from '../native';
+import {
+  openExactAlarmSettings,
+  playChime,
+  scheduleTestAlarm5s,
+  speakText,
+  subscribeWebPush,
+  syncNativeAlarms,
+} from '../native';
 import { BootstrapResponse, Lang, User } from '../types';
 
 interface Props {
@@ -150,10 +157,32 @@ export const AppSettingsView: React.FC<Props> = ({
             </button>
 
             {isNativeApp() && (
-              <button className="btn btn-soft" onClick={handleResyncAndroid}>
-                <RefreshCw size={18} />
-                {t(lang, 'syncAlarms')} ({scheduledAlarmsCount})
-              </button>
+              <>
+                <button className="btn btn-soft" onClick={handleResyncAndroid}>
+                  <RefreshCw size={18} />
+                  {t(lang, 'syncAlarms')} ({scheduledAlarmsCount})
+                </button>
+                <button
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    const ok = await scheduleTestAlarm5s(lang);
+                    onToast(
+                      ok
+                        ? '⏰ Alarme test programmée dans 5 secondes (verrouillez l’écran pour tester) !'
+                        : 'Autorisez d’abord les notifications.',
+                    );
+                  }}
+                >
+                  <BellRing size={18} />
+                  Tester alarme Android dans 5 sec
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => openExactAlarmSettings()}
+                >
+                  ⚙️ Réglage Android « Alarmes exactes »
+                </button>
+              </>
             )}
 
             {pushStatus && (
