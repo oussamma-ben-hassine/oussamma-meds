@@ -854,6 +854,35 @@ export const CareView: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+
+            {report.symptoms && report.symptoms.length > 0 && (
+              <div style={{ marginTop: 18 }}>
+                <h3 style={{ margin: '0 0 8px' }}>🩺 Journal Parkinson (ON / OFF / Tremblements)</h3>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {report.symptoms.slice(0, 15).map((s) => (
+                    <span
+                      key={s.id}
+                      className={`badge ${
+                        s.state === 'good'
+                          ? 'badge-success'
+                          : s.state === 'off'
+                          ? 'badge-danger'
+                          : 'badge-warning'
+                      }`}
+                    >
+                      {s.state === 'good' ? '😊 Bien (ON)' : s.state === 'off' ? '🥶 Bloqué (OFF)' : '🫨 Tremblements'}
+                      {' · '}
+                      {new Date(s.created_at).toLocaleString([], {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

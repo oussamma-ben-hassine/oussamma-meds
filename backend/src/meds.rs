@@ -895,6 +895,30 @@ pub async fn get_patient_history_handler(
         ((on_time_count as f64 / taken_total as f64) * 100.0).round() as i64
     };
 
+    let mut sym_stmt = conn
+        .prepare(
+            "SELECT s.id, s.state, s.note, u.display_name, s.created_at
+             FROM symptom_logs s
+             LEFT JOIN users u ON u.id = s.created_by
+             WHERE s.patient_id = ?1
+             ORDER BY s.created_at DESC
+             LIMIT 100",
+        )
+        .map_err(db_err)?;
+    let symptoms: Vec<serde_json::Value> = sym_stmt
+        .query_map(params![patient_id], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "state": r.get::<_, String>(1)?,
+                "note": r.get::<_, String>(2)?,
+                "created_by_name": r.get::<_, Option<String>>(3)?,
+                "created_at": r.get::<_, String>(4)?,
+            }))
+        })
+        .map_err(db_err)?
+        .flatten()
+        .collect();
+
     Ok(Json(json!({
         "patient": user_to_summary(&patient),
         "days": days,
@@ -903,5 +927,76 @@ pub async fn get_patient_history_handler(
         "on_time_pct": on_time_pct,
         "avg_delay_minutes": avg_delay,
         "logs": logs,
+        "symptoms": symptoms,
     })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct SymptomInput {
+    pub state: String, // "good" | "off" | "tremor"
+    #[serde(default)]
+    pub note: String,
+}
+
+pub async fn list_symptoms_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(patient_id): Path<i64>,
+) -> ApiResult<Vec<serde_json::Value>> {
+    let conn = state.db.lock().map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+    let (can_view, _) = patient_access(&conn, &auth.user, patient_id);
+    if !can_view {
+        return Err(api_error(StatusCode::FORBIDDEN, "Accès non autorisé."));
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT s.id, s.state, s.note, u.display_name, s.created_at
+             FROM symptom_logs s
+             LEFT JOIN users u ON u.id = s.created_by
+             WHERE s.patient_id = ?1
+             ORDER BY s.created_at DESC
+             LIMIT 30",
+        )
+        .map_err(db_err)?;
+    let rows: Vec<serde_json::Value> = stmt
+        .query_map(params![patient_id], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "state": r.get::<_, String>(1)?,
+                "note": r.get::<_, String>(2)?,
+                "created_by_name": r.get::<_, Option<String>>(3)?,
+                "created_at": r.get::<_, String>(4)?,
+            }))
+        })
+        .map_err(db_err)?
+        .flatten()
+        .collect();
+    Ok(Json(rows))
+}
+
+pub async fn log_symptom_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(patient_id): Path<i64>,
+    Json(input): Json<SymptomInput>,
+) -> ApiResult<serde_json::Value> {
+    let st = match input.state.trim() {
+        "good" | "off" | "tremor" => input.state.trim().to_string(),
+        _ => return Err(api_error(StatusCode::BAD_REQUEST, "État invalide (good | off | tremor).")),
+    };
+    let conn = state.db.lock().map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+    let (can_view, _) = patient_access(&conn, &auth.user, patient_id);
+    if !can_view {
+        return Err(api_error(StatusCode::FORBIDDEN, "Accès non autorisé."));
+    }
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO symptom_logs (patient_id, state, note, created_by, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![patient_id, st, input.note.trim(), auth.user.id, now],
+    )
+    .map_err(db_err)?;
+    let id = conn.last_insert_rowid();
+    Ok(Json(json!({ "ok": true, "id": id, "state": st, "created_at": now })))
+}
+

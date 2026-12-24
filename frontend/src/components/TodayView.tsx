@@ -13,13 +13,15 @@ import {
   Volume2,
   XCircle,
 } from 'lucide-react';
-import { DailyScheduleResponse, DoseSlot, Lang } from '../types';
+import { apiFetch } from '../api';
+import { DailyScheduleResponse, DoseSlot, Lang, Medication } from '../types';
 import { buildSpokenReminder, formatUnit, t } from '../i18n';
 import { playChime, speakText } from '../native';
 import { PillAvatar } from './PillAvatar';
 
 interface Props {
   schedule: DailyScheduleResponse | null;
+  medications: Medication[];
   lang: Lang;
   voiceEnabled: boolean;
   loading: boolean;
@@ -28,6 +30,7 @@ interface Props {
   onSnooze: (slot: DoseSlot) => void;
   onAddMedClick: () => void;
   onZoomPhoto: (url: string, caption: string) => void;
+  onToast: (msg: string) => void;
 }
 
 const PERIOD_META: Record<
@@ -50,6 +53,7 @@ function formatCountdown(minutesDelta: number, lang: Lang): string {
 
 export const TodayView: React.FC<Props> = ({
   schedule,
+  medications,
   lang,
   voiceEnabled,
   loading,
@@ -58,9 +62,11 @@ export const TodayView: React.FC<Props> = ({
   onSnooze,
   onAddMedClick,
   onZoomPhoto,
+  onToast,
 }) => {
   const [nowClock, setNowClock] = useState<string>('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [symptomBusy, setSymptomBusy] = useState(false);
 
   useEffect(() => {
     const updateClock = () => {
@@ -446,6 +452,84 @@ export const TodayView: React.FC<Props> = ({
           </div>
         );
       })}
+
+      {/* Low Stock Alert */}
+      {medications.some((m) => m.active && m.stock_remaining !== null && m.stock_remaining <= 5) && (
+        <div
+          className="card"
+          style={{
+            marginTop: 18,
+            borderColor: 'var(--warning)',
+            background: 'var(--warning-soft)',
+          }}
+        >
+          <div style={{ fontWeight: 800, marginBottom: 6 }}>
+            ⚠️ {lang === 'ar' ? 'تنبيه نفاد المخزون (تحتاج تجديد الوصفة)' : 'Stock faible — Pensez à renouveler l’ordonnance'}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {medications
+              .filter((m) => m.active && m.stock_remaining !== null && m.stock_remaining <= 5)
+              .map((m) => (
+                <span key={m.id} className="badge badge-warning">
+                  💊 {m.name} : {m.stock_remaining} {lang === 'ar' ? 'متبقية' : 'restant(s)'}
+                </span>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* 1-Tap Parkinson State Journal (ON / OFF / Tremor) */}
+      <div className="card" style={{ marginTop: 18 }}>
+        <div style={{ fontWeight: 800, marginBottom: 10 }}>
+          🩺 {lang === 'ar' ? 'كيف حالك الآن؟ (يُضاف لتقرير الطبيب)' : 'Comment vous sentez-vous ? (Journal Parkinson)'}
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {[
+            {
+              key: 'good',
+              label: lang === 'ar' ? '😊 بخير (ON)' : '😊 Bien (ON)',
+              cls: 'btn-success',
+            },
+            {
+              key: 'off',
+              label: lang === 'ar' ? '🥶 صعوبة حركة (OFF)' : '🥶 Bloqué (OFF)',
+              cls: 'btn-soft',
+            },
+            {
+              key: 'tremor',
+              label: lang === 'ar' ? '🫨 رعشة' : '🫨 Tremblements',
+              cls: 'btn',
+            },
+          ].map((item) => (
+            <button
+              key={item.key}
+              className={`btn ${item.cls}`}
+              style={{ flex: '1 1 140px', padding: '12px 14px' }}
+              disabled={symptomBusy}
+              onClick={async () => {
+                setSymptomBusy(true);
+                try {
+                  await apiFetch(`/api/patients/${schedule.patient.id}/symptoms`, {
+                    method: 'POST',
+                    body: JSON.stringify({ state: item.key }),
+                  });
+                  onToast(
+                    lang === 'ar'
+                      ? `✅ تم تسجيل الحالة: ${item.label}`
+                      : `✅ État enregistré pour le neurologue : ${item.label}`,
+                  );
+                } catch (err: any) {
+                  onToast(err.message);
+                } finally {
+                  setSymptomBusy(false);
+                }
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };

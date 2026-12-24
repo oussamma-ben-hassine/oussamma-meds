@@ -238,6 +238,10 @@ async fn main() {
             "/patients/{patient_id}/history",
             get(meds::get_patient_history_handler),
         )
+        .route(
+            "/patients/{patient_id}/symptoms",
+            get(meds::list_symptoms_handler).post(meds::log_symptom_handler),
+        )
         .route("/doses/confirm", post(meds::confirm_dose_handler))
         .route("/doses/undo", post(meds::undo_dose_handler))
         // Unified Caregiver / Follow-up & Late Alerts

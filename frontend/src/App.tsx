@@ -87,6 +87,9 @@ export default function App() {
   const [loginBusy, setLoginBusy] = useState(false);
   const [alarmStatus, setAlarmStatus] = useState<NativeAlarmStatus | null>(null);
   const [pendingFollowInfo, setPendingFollowInfo] = useState<{ token: string; patientName: string } | null>(null);
+  const [kioskMode, setKioskMode] = useState<boolean>(
+    () => localStorage.getItem('oussamma_meds_kiosk') === '1',
+  );
 
   const notifiedAlertIdsRef = useRef<Set<number>>(new Set());
   const notifiedSlotsRef = useRef<Set<string>>(new Set());
@@ -877,25 +880,39 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="desktop-nav">
-            {navItems.map((it) => (
-              <button
-                key={it.key}
-                className={`btn btn-sm ${tab === it.key ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => setTab(it.key)}
-              >
-                {it.icon}
-                {it.label}
-                {it.badge ? (
-                  <span className="badge badge-danger" style={{ padding: '2px 7px', fontSize: '0.75rem' }}>
-                    {it.badge}
-                  </span>
-                ) : null}
-              </button>
-            ))}
-          </nav>
+          {!kioskMode && (
+            <nav className="desktop-nav">
+              {navItems.map((it) => (
+                <button
+                  key={it.key}
+                  className={`btn btn-sm ${tab === it.key ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => setTab(it.key)}
+                >
+                  {it.icon}
+                  {it.label}
+                  {it.badge ? (
+                    <span className="badge badge-danger" style={{ padding: '2px 7px', fontSize: '0.75rem' }}>
+                      {it.badge}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </nav>
+          )}
 
           <div className="topbar-actions">
+            <button
+              className={`btn btn-sm ${kioskMode ? 'btn-primary' : ''}`}
+              onClick={() => {
+                const next = !kioskMode;
+                setKioskMode(next);
+                localStorage.setItem('oussamma_meds_kiosk', next ? '1' : '0');
+                if (next) setTab('today');
+              }}
+              title="Mode Papa simplifié (1 seul écran)"
+            >
+              {kioskMode ? '🔓 Complet' : '👴 Mode simple'}
+            </button>
             <button
               className="btn btn-sm"
               onClick={handleQuickLangToggle}
@@ -1018,21 +1035,27 @@ export default function App() {
         )}
 
         {/* Active View */}
-        {tab === 'today' && (
+        {(tab === 'today' || kioskMode) && (
           <TodayView
             schedule={schedule}
+            medications={medications}
             lang={lang}
             voiceEnabled={voiceEnabled}
             loading={loadingSched}
             onConfirm={handleConfirmDose}
             onUndo={handleUndoDose}
             onSnooze={handleSnooze}
-            onAddMedClick={() => setTab('meds')}
+            onAddMedClick={() => {
+              setKioskMode(false);
+              localStorage.setItem('oussamma_meds_kiosk', '0');
+              setTab('meds');
+            }}
             onZoomPhoto={(url, caption) => setZoomPhoto({ url, caption })}
+            onToast={showToast}
           />
         )}
 
-        {tab === 'meds' && targetPatientId && (
+        {!kioskMode && tab === 'meds' && targetPatientId && (
           <MedicationsView
             patientId={targetPatientId}
             patientName={activePatientName}
@@ -1045,7 +1068,7 @@ export default function App() {
           />
         )}
 
-        {tab === 'care' && (
+        {!kioskMode && tab === 'care' && (
           <CareView
             care={care}
             alerts={alerts}
@@ -1059,7 +1082,7 @@ export default function App() {
           />
         )}
 
-        {tab === 'app' && (
+        {!kioskMode && tab === 'app' && (
           <AppSettingsView
             user={user}
             bootstrap={bootstrap}
@@ -1077,7 +1100,7 @@ export default function App() {
           />
         )}
 
-        {tab === 'admin' && isSuperAdmin && (
+        {!kioskMode && tab === 'admin' && isSuperAdmin && (
           <AdminView
             lang={lang}
             onInspectPatient={(pid, goTab) => {
@@ -1090,19 +1113,21 @@ export default function App() {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="bottom-nav no-print">
-        {navItems.map((it) => (
-          <button
-            key={it.key}
-            className={`bottom-nav-btn ${tab === it.key ? 'active' : ''}`}
-            onClick={() => setTab(it.key)}
-          >
-            {it.icon}
-            <span>{it.label}</span>
-            {it.badge ? <span className="nav-badge">{it.badge}</span> : null}
-          </button>
-        ))}
-      </nav>
+      {!kioskMode && (
+        <nav className="bottom-nav no-print">
+          {navItems.map((it) => (
+            <button
+              key={it.key}
+              className={`bottom-nav-btn ${tab === it.key ? 'active' : ''}`}
+              onClick={() => setTab(it.key)}
+            >
+              {it.icon}
+              <span>{it.label}</span>
+              {it.badge ? <span className="nav-badge">{it.badge}</span> : null}
+            </button>
+          ))}
+        </nav>
+      )}
 
       {/* Fullscreen Photo Lightbox for Elderly Visibility */}
       {zoomPhoto && (

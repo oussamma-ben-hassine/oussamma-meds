@@ -226,6 +226,14 @@ export interface HistoryLogItem {
   note: string;
 }
 
+export interface SymptomLogItem {
+  id: number;
+  state: 'good' | 'off' | 'tremor';
+  note: string;
+  created_by_name: string | null;
+  created_at: string;
+}
+
 export interface HistoryResponse {
   patient: PatientSummary;
   days: number;
@@ -234,4 +242,5 @@ export interface HistoryResponse {
   on_time_pct: number;
   avg_delay_minutes: number;
   logs: HistoryLogItem[];
+  symptoms?: SymptomLogItem[];
 }

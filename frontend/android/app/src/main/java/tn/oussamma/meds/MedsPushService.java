@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -213,9 +215,30 @@ public class MedsPushService extends Service {
         }
     }
 
+    private Bitmap downloadBitmap(String apiBase, String photoUrl) {
+        if (photoUrl == null || photoUrl.isEmpty()) return null;
+        HttpURLConnection conn = null;
+        try {
+            String full = photoUrl.startsWith("http") ? photoUrl : apiBase + photoUrl;
+            conn = (HttpURLConnection) new URL(full).openConnection();
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            if (conn.getResponseCode() == 200) {
+                return BitmapFactory.decodeStream(conn.getInputStream());
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
     private void showPushNotification(JSONObject item) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return;
+
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String apiBase = prefs.getString(KEY_API_BASE, "https://meds.oussamma.tn");
 
         int notifId = item.optInt("notif_id", (int) (System.currentTimeMillis() % 100000));
         String kind = item.optString("kind", "dose_due");
@@ -225,6 +248,8 @@ public class MedsPushService extends Service {
         String schedDate = item.optString("scheduled_date", "");
         String schedTime = item.optString("scheduled_time", "");
         String phone = item.optString("phone", "");
+        String photoUrl = item.optString("photo_url", "");
+        Bitmap medPhoto = downloadBitmap(apiBase, photoUrl);
 
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -239,7 +264,6 @@ public class MedsPushService extends Service {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -247,6 +271,15 @@ public class MedsPushService extends Service {
             .setVibrate(new long[]{0, 400, 200, 400, 200, 600})
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             .setContentIntent(openPi);
+
+        if (medPhoto != null) {
+            builder.setLargeIcon(medPhoto)
+                .setStyle(new NotificationCompat.BigPictureStyle()
+                    .bigPicture(medPhoto)
+                    .setSummaryText(body));
+        } else {
+            builder.setStyle(new NotificationCompat.BigTextStyle().bigText(body));
+        }
 
         if ("dose_due".equals(kind) && medId > 0) {
             Intent takenIntent = new Intent(this, MedsActionReceiver.class);

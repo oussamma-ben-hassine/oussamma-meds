@@ -372,6 +372,7 @@ pub async fn pending_notifications_handler(
                     "scheduled_date": today_str,
                     "scheduled_time": time_str,
                     "phone": "",
+                    "photo_url": med.photo_url,
                 }));
             }
         }
@@ -380,7 +381,7 @@ pub async fn pending_notifications_handler(
     // 2. Active late alerts for patients this user follows (or all if super-admin)
     let alert_sql = if auth.is_superadmin() {
         "SELECT a.id, p.display_name, p.phone, a.medication_id, m.name, m.dosage_label,
-                a.scheduled_date, a.scheduled_time, a.delay_minutes
+                a.scheduled_date, a.scheduled_time, a.delay_minutes, m.photo_filename
          FROM alerts a
          JOIN users p ON p.id = a.patient_id
          JOIN medications m ON m.id = a.medication_id
@@ -388,7 +389,7 @@ pub async fn pending_notifications_handler(
          ORDER BY a.created_at DESC LIMIT 20"
     } else {
         "SELECT a.id, p.display_name, p.phone, a.medication_id, m.name, m.dosage_label,
-                a.scheduled_date, a.scheduled_time, a.delay_minutes
+                a.scheduled_date, a.scheduled_time, a.delay_minutes, m.photo_filename
          FROM alerts a
          JOIN users p ON p.id = a.patient_id
          JOIN medications m ON m.id = a.medication_id
@@ -411,6 +412,12 @@ pub async fn pending_notifications_handler(
             let sdate: String = r.get(6)?;
             let stime: String = r.get(7)?;
             let delay: i64 = r.get(8)?;
+            let photo_fn: String = r.get(9)?;
+            let photo_url = if photo_fn.is_empty() {
+                String::new()
+            } else {
+                format!("/api/photos/{photo_fn}")
+            };
             Ok(json!({
                 "notif_key": format!("alert:{aid}"),
                 "notif_id": 500_000 + (aid % 400_000),
@@ -421,6 +428,7 @@ pub async fn pending_notifications_handler(
                 "scheduled_date": sdate,
                 "scheduled_time": stime,
                 "phone": pphone,
+                "photo_url": photo_url,
             }))
         };
         let rows: Vec<serde_json::Value> = if auth.is_superadmin() {
