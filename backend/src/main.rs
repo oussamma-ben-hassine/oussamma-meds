@@ -243,6 +243,9 @@ async fn main() {
         .route("/care/overview", get(care::get_care_overview_handler))
         .route("/care/follow-by-code", post(care::follow_by_code_handler))
         .route("/care/invite-caregiver", post(care::invite_caregiver_handler))
+        .route("/care/share-link", post(care::share_link_handler))
+        .route("/care/share-info/{token}", get(care::get_share_info_handler))
+        .route("/care/accept-share-link", post(care::accept_share_link_handler))
         .route(
             "/care/links/{id}",
             put(care::update_care_link_handler).delete(care::delete_care_link_handler),

@@ -11,6 +11,8 @@ import {
   PhoneCall,
   Pill,
   Printer,
+  RefreshCw,
+  Share2,
   Trash2,
   UserPlus,
   Users,
@@ -56,6 +58,33 @@ export const CareView: React.FC<Props> = ({
   const [newSeniorPhone, setNewSeniorPhone] = useState('');
   const [newSeniorLang, setNewSeniorLang] = useState<Lang>('fr');
   const [generatedCode, setGeneratedCode] = useState<{ code: string; name: string } | null>(null);
+  const [sharedLink, setSharedLink] = useState<{ url: string; name: string; patientId?: number } | null>(null);
+
+  const handleSharePatientLink = async (patientId?: number, regenerate = false) => {
+    try {
+      const res = await apiFetch<{ url: string; patient_name: string; patient_id: number }>(
+        '/api/care/share-link',
+        {
+          method: 'POST',
+          body: JSON.stringify({ patient_id: patientId ?? null, regenerate }),
+        },
+      );
+      setSharedLink({ url: res.url, name: res.patient_name, patientId: res.patient_id });
+      await navigator.clipboard?.writeText(res.url).catch(() => {});
+      if (navigator.share && !regenerate) {
+        navigator
+          .share({
+            title: `Suivi médicaments — ${res.patient_name}`,
+            text: `Cliquez sur ce lien pour suivre les médicaments de ${res.patient_name} sur Oussamma Meds :`,
+            url: res.url,
+          })
+          .catch(() => {});
+      }
+      onToast(`🔗 Lien de suivi pour ${res.patient_name} copié !`);
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
 
   const unresolvedAlerts = alerts.filter((a) => a.status !== 'resolved');
 
@@ -339,6 +368,13 @@ export const CareView: React.FC<Props> = ({
                     <KeyRound size={15} />
                     Code téléphone
                   </button>
+                  <button
+                    className="btn btn-sm btn-soft"
+                    onClick={() => handleSharePatientLink(card.patient.id)}
+                  >
+                    <Share2 size={15} />
+                    Partager lien proche
+                  </button>
                 </div>
               </div>
             ))}
@@ -489,10 +525,60 @@ export const CareView: React.FC<Props> = ({
 
       {/* 3. MY CAREGIVERS (WHO FOLLOWS MY MEDICATIONS) */}
       <div className="card">
-        <h2 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Bell size={24} color="var(--success)" />
-          {t(lang, 'careMyCaregiversTitle')}
-        </h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Bell size={24} color="var(--success)" />
+            {t(lang, 'careMyCaregiversTitle')}
+          </h2>
+          <button
+            className="btn btn-primary"
+            onClick={() => handleSharePatientLink()}
+          >
+            <Share2 size={18} />
+            Partager le lien d’invitation proche
+          </button>
+        </div>
+
+        {sharedLink && (
+          <div
+            style={{
+              marginBottom: 18,
+              padding: 14,
+              borderRadius: 14,
+              background: 'var(--bg-surface)',
+              border: '2px solid var(--accent)',
+            }}
+          >
+            <div style={{ fontWeight: 800, marginBottom: 6 }}>
+              🔗 Lien d’invitation pour <strong>{sharedLink.name}</strong> (toute personne qui clique devient proche) :
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="input"
+                readOnly
+                value={sharedLink.url}
+                onClick={(e) => (e.target as HTMLInputElement).select()}
+                style={{ flex: '1 1 260px', fontSize: '0.88rem' }}
+              />
+              <button
+                className="btn btn-sm btn-soft"
+                onClick={() => {
+                  navigator.clipboard?.writeText(sharedLink.url).catch(() => {});
+                  onToast('Lien copié !');
+                }}
+              >
+                <Copy size={16} /> Copier
+              </button>
+              <button
+                className="btn btn-sm"
+                title="Générer un nouveau lien (révoque l'ancien)"
+                onClick={() => handleSharePatientLink(sharedLink.patientId, true)}
+              >
+                <RefreshCw size={16} /> Renouveler
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="grid-2" style={{ marginBottom: 18 }}>
           <div>

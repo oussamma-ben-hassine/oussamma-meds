@@ -480,3 +480,187 @@ pub async fn acknowledge_alert_handler(
     );
     Ok(Json(json!({ "ok": true })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct ShareLinkRequest {
+    pub patient_id: Option<i64>,
+    #[serde(default)]
+    pub regenerate: bool,
+}
+
+fn generate_share_token() -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use rand_core::{OsRng, RngCore};
+    let mut b = [0u8; 18];
+    OsRng.fill_bytes(&mut b);
+    URL_SAFE_NO_PAD.encode(b)
+}
+
+/// Returns (or regenerates) a shareable link containing a token for a patient.
+/// Anyone who clicks this link becomes an active caregiver for that patient.
+pub async fn share_link_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(input): Json<ShareLinkRequest>,
+) -> ApiResult<serde_json::Value> {
+    let target_patient_id = input.patient_id.unwrap_or(auth.user.id);
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+
+    let (_, can_edit) = crate::db::patient_access(&conn, &auth.user, target_patient_id);
+    if !can_edit {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "Vous n'avez pas la permission de partager l'accès à ce patient.",
+        ));
+    }
+
+    let patient = load_user_by_id(&conn, target_patient_id)
+        .map_err(db_err)?
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Patient introuvable."))?;
+
+    if input.regenerate {
+        let _ = conn.execute(
+            "DELETE FROM care_share_tokens WHERE patient_id = ?1",
+            params![target_patient_id],
+        );
+    }
+
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT token FROM care_share_tokens WHERE patient_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            params![target_patient_id],
+            |r| r.get(0),
+        )
+        .ok();
+
+    let token = match existing {
+        Some(t) if !t.is_empty() => t,
+        _ => {
+            let t = generate_share_token();
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO care_share_tokens (token, patient_id, created_by, can_edit, alert_enabled, created_at)
+                 VALUES (?1, ?2, ?3, 1, 1, ?4)",
+                params![t, target_patient_id, auth.user.id, now],
+            )
+            .map_err(db_err)?;
+            t
+        }
+    };
+
+    let url = format!(
+        "{}/?follow_token={}",
+        state.public_base_url.trim_end_matches('/'),
+        urlencoding::encode(&token)
+    );
+
+    Ok(Json(json!({
+        "token": token,
+        "url": url,
+        "patient_id": patient.id,
+        "patient_name": patient.display_name,
+    })))
+}
+
+/// Public preview of a share link before login.
+pub async fn get_share_info_handler(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> ApiResult<serde_json::Value> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT u.id, u.display_name
+             FROM care_share_tokens t
+             JOIN users u ON u.id = t.patient_id
+             WHERE t.token = ?1",
+            params![token.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+
+    let Some((patient_id, patient_name)) = row else {
+        return Err(api_error(StatusCode::NOT_FOUND, "Lien d'invitation invalide ou expiré."));
+    };
+
+    Ok(Json(json!({
+        "patient_id": patient_id,
+        "patient_name": patient_name,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AcceptShareLinkInput {
+    pub token: String,
+    #[serde(default)]
+    pub relation_label: String,
+}
+
+/// Authenticated user accepts a share link and automatically becomes an active caregiver.
+pub async fn accept_share_link_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(input): Json<AcceptShareLinkInput>,
+) -> ApiResult<serde_json::Value> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "DB lock"))?;
+
+    let row: Option<(i64, i64, i64)> = conn
+        .query_row(
+            "SELECT patient_id, can_edit, alert_enabled FROM care_share_tokens WHERE token = ?1",
+            params![input.token.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+
+    let Some((patient_id, can_edit, alert_enabled)) = row else {
+        return Err(api_error(StatusCode::NOT_FOUND, "Lien d'invitation invalide ou révoqué."));
+    };
+
+    let patient = load_user_by_id(&conn, patient_id)
+        .map_err(db_err)?
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Patient introuvable."))?;
+
+    if patient.id == auth.user.id {
+        return Ok(Json(json!({
+            "ok": true,
+            "already_owner": true,
+            "patient_id": patient.id,
+            "patient_name": patient.display_name,
+        })));
+    }
+
+    let rel = if input.relation_label.trim().is_empty() {
+        "Proche".to_string()
+    } else {
+        input.relation_label.trim().to_string()
+    };
+    let now = Utc::now().to_rfc3339();
+
+    conn.execute(
+        "INSERT INTO care_links
+         (patient_id, caregiver_id, caregiver_email, relation_label, can_edit, alert_enabled, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', ?7)
+         ON CONFLICT(patient_id, caregiver_email) DO UPDATE SET
+            caregiver_id = excluded.caregiver_id,
+            status = 'active'",
+        params![patient.id, auth.user.id, auth.user.email, rel, can_edit, alert_enabled, now],
+    )
+    .map_err(db_err)?;
+
+    Ok(Json(json!({
+        "ok": true,
+        "patient_id": patient.id,
+        "patient_name": patient.display_name,
+    })))
+}
+

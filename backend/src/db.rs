@@ -209,6 +209,17 @@ pub fn init_db(db_path: &str, oussamma_base_url: &str) -> Result<Connection, Str
             expires_at TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS care_share_tokens (
+            token TEXT PRIMARY KEY,
+            patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            can_edit INTEGER NOT NULL DEFAULT 1,
+            alert_enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_care_share_patient ON care_share_tokens(patient_id);
         ",
     )
     .map_err(|e| format!("schema init failed: {e}"))?;

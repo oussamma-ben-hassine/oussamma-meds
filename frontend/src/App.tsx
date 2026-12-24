@@ -86,6 +86,7 @@ export default function App() {
   const [quickCode, setQuickCode] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [alarmStatus, setAlarmStatus] = useState<NativeAlarmStatus | null>(null);
+  const [pendingFollowInfo, setPendingFollowInfo] = useState<{ token: string; patientName: string } | null>(null);
 
   const notifiedAlertIdsRef = useRef<Set<number>>(new Set());
   const notifiedSlotsRef = useRef<Set<string>>(new Set());
@@ -142,6 +143,30 @@ export default function App() {
     const reqPatient = qs.get('patient');
     if (reqPatient && !isNaN(Number(reqPatient))) {
       setActivePatientId(Number(reqPatient));
+    }
+    const followToken = qs.get('follow_token');
+    if (followToken && followToken.trim()) {
+      localStorage.setItem('pending_follow_token', followToken.trim());
+      qs.delete('follow_token');
+      const cleanQs = qs.toString();
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + (cleanQs ? `?${cleanQs}` : ''),
+      );
+    }
+
+    const storedFollow = localStorage.getItem('pending_follow_token');
+    if (storedFollow) {
+      apiFetch<{ patient_name: string }>(
+        `/api/care/share-info/${encodeURIComponent(storedFollow)}`,
+      )
+        .then((info) =>
+          setPendingFollowInfo({ token: storedFollow, patientName: info.patient_name }),
+        )
+        .catch(() => {
+          localStorage.removeItem('pending_follow_token');
+        });
     }
 
     const unsubDeepLink = registerDeepLinkAuthListener((jwt) => {
@@ -223,6 +248,32 @@ export default function App() {
       refreshPatientData();
     }
   }, [user, targetPatientId, refreshPatientData]);
+
+  // Auto-accept ?follow_token= share link once user is signed in
+  useEffect(() => {
+    if (!user) return;
+    const tok = localStorage.getItem('pending_follow_token');
+    if (!tok) return;
+    localStorage.removeItem('pending_follow_token');
+    setPendingFollowInfo(null);
+    apiFetch<{ ok: boolean; patient_id: number; patient_name: string; already_owner?: boolean }>(
+      '/api/care/accept-share-link',
+      {
+        method: 'POST',
+        body: JSON.stringify({ token: tok }),
+      },
+    )
+      .then((res) => {
+        if (!res.already_owner) {
+          showToast(`✅ Vous suivez maintenant ${res.patient_name} !`);
+          setTab('care');
+        }
+        refreshPatientData();
+      })
+      .catch((err) => {
+        showToast(err.message || 'Lien d’invitation expiré.');
+      });
+  }, [user, refreshPatientData, showToast]);
 
   // Native Android notification channels + quick-taken action listener + resume refresh
   useEffect(() => {
@@ -556,6 +607,22 @@ export default function App() {
           <p style={{ color: 'var(--text-secondary)', marginTop: 0, marginBottom: 18, fontSize: '0.94rem' }}>
             {t(lang, 'loginSubtitle')}
           </p>
+
+          {pendingFollowInfo && (
+            <div
+              className="badge badge-success"
+              style={{
+                width: '100%',
+                padding: '12px 14px',
+                borderRadius: 14,
+                marginBottom: 16,
+                whiteSpace: 'normal',
+                fontSize: '0.95rem',
+              }}
+            >
+              🔗 Invitation pour suivre les médicaments de <strong>{pendingFollowInfo.patientName}</strong> — Connectez-vous pour activer le suivi automatiquement.
+            </div>
+          )}
 
           {/* Direct Mode Switcher: Email/Password vs 6-Digit Senior Code */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
