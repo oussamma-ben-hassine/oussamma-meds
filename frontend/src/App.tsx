@@ -33,7 +33,9 @@ import {
   registerAppResumeListener,
   registerDeepLinkAuthListener,
   speakText,
+  startAutonomousPushService,
   startSsoLogin,
+  stopAutonomousPushService,
   subscribeWebPush,
   syncNativeAlarms,
 } from './native';
@@ -243,6 +245,7 @@ export default function App() {
       }
     }).then(async () => {
       if (!active) return;
+      await startAutonomousPushService();
       const cnt = await syncNativeAlarms(user.id, lang);
       if (!active) return;
       setScheduledAlarmsCount(cnt);
@@ -453,6 +456,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    stopAutonomousPushService();
     setToken(null);
     setUser(null);
     setSchedule(null);

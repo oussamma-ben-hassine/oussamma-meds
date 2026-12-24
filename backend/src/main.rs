@@ -252,6 +252,7 @@ async fn main() {
         // Real-time SSE & Web Push
         .route("/events/stream", get(sse_events_handler))
         .route("/push/vapid-public-key", get(webpush::get_vapid_public_key_handler))
+        .route("/push/pending-notifications", get(scheduler::pending_notifications_handler))
         .route("/push/subscribe", post(webpush::subscribe_push_handler))
         .route("/push/unsubscribe", delete(webpush::unsubscribe_push_handler))
         .route("/push/test", post(webpush::test_push_handler))

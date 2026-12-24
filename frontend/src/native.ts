@@ -1,9 +1,65 @@
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
+import { registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
-import { apiFetch, getApiBase, isNativeApp } from './api';
+import { apiFetch, DEFAULT_PROD_URL, getApiBase, getToken, isNativeApp } from './api';
 import { Lang, LateAlertView, UpcomingAlarmItem } from './types';
+
+interface MedsPushPluginInterface {
+  startService(options: { token: string; apiBase: string }): Promise<{ started: boolean }>;
+  stopService(): Promise<void>;
+  getServiceStatus(): Promise<{ running: boolean; ignoringBatteryOptimizations: boolean }>;
+  requestIgnoreBatteryOptimizations(): Promise<void>;
+}
+
+const MedsPush = registerPlugin<MedsPushPluginInterface>('MedsPush');
+
+export async function startAutonomousPushService(): Promise<void> {
+  if (!isNativeApp()) return;
+  const token = getToken();
+  if (!token) return;
+  try {
+    await MedsPush.startService({
+      token,
+      apiBase: getApiBase() || DEFAULT_PROD_URL,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function stopAutonomousPushService(): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    await MedsPush.stopService();
+  } catch {
+    // ignore
+  }
+}
+
+export async function getAutonomousPushStatus(): Promise<{
+  running: boolean;
+  ignoringBatteryOptimizations: boolean;
+}> {
+  if (!isNativeApp()) {
+    return { running: false, ignoringBatteryOptimizations: true };
+  }
+  try {
+    return await MedsPush.getServiceStatus();
+  } catch {
+    return { running: false, ignoringBatteryOptimizations: true };
+  }
+}
+
+export async function requestUnrestrictedBattery(): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    await MedsPush.requestIgnoreBatteryOptimizations();
+  } catch {
+    // ignore
+  }
+}
 
 const ALARM_CHANNEL_ID = 'meds_alarm_v1';
 const CAREGIVER_CHANNEL_ID = 'meds_caregiver_alert_v1';

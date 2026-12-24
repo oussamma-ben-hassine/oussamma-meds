@@ -12,8 +12,10 @@ import {
 import { apiFetch, getApiBase, isNativeApp } from '../api';
 import { t } from '../i18n';
 import {
+  getAutonomousPushStatus,
   openExactAlarmSettings,
   playChime,
+  requestUnrestrictedBattery,
   scheduleTestAlarm5s,
   speakText,
   subscribeWebPush,
@@ -181,6 +183,20 @@ export const AppSettingsView: React.FC<Props> = ({
                   onClick={() => openExactAlarmSettings()}
                 >
                   ⚙️ Réglage Android « Alarmes exactes »
+                </button>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    await requestUnrestrictedBattery();
+                    const st = await getAutonomousPushStatus();
+                    onToast(
+                      st.ignoringBatteryOptimizations
+                        ? '✅ Service Push autonome sans restriction batterie !'
+                        : 'Autorisez « Aucune restriction » pour garder les notifications 24h/24.',
+                    );
+                  }}
+                >
+                  🔋 Autoriser en arrière-plan (sans restriction batterie)
                 </button>
               </>
             )}
