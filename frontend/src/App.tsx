@@ -90,6 +90,9 @@ export default function App() {
   const [kioskMode, setKioskMode] = useState<boolean>(
     () => localStorage.getItem('oussamma_meds_kiosk') === '1',
   );
+  const [themeMode, setThemeMode] = useState<'google-light' | 'google-dark'>(() =>
+    localStorage.getItem('oussamma_meds_theme') === 'google-dark' ? 'google-dark' : 'google-light',
+  );
 
   const notifiedAlertIdsRef = useRef<Set<number>>(new Set());
   const notifiedSlotsRef = useRef<Set<string>>(new Set());
@@ -101,24 +104,11 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(''), 4200);
   }, []);
 
-  // Apply theme synced from oussamma.tn with automatic WCAG high-contrast button text
+  // Apply Google Material 3 Light/Dark theme
   useEffect(() => {
-    const theme = bootstrap?.design?.theme || 'mediterranean-day';
-    document.documentElement.setAttribute('data-theme', theme);
-    const hex = bootstrap?.design?.custom_accent?.trim();
-    if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
-      document.documentElement.style.setProperty('--accent', hex);
-      document.documentElement.style.setProperty('--accent-hover', hex);
-      const r = parseInt(hex.slice(1, 3), 16);
-      const g = parseInt(hex.slice(3, 5), 16);
-      const b = parseInt(hex.slice(5, 7), 16);
-      const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      document.documentElement.style.setProperty(
-        '--accent-contrast',
-        luma > 0.58 ? '#082032' : '#ffffff',
-      );
-    }
-  }, [bootstrap]);
+    document.documentElement.setAttribute('data-theme', themeMode);
+    localStorage.setItem('oussamma_meds_theme', themeMode);
+  }, [themeMode]);
 
   // Apply RTL / LTR direction & Senior mode
   useEffect(() => {
@@ -912,6 +902,13 @@ export default function App() {
               title="Mode Papa simplifié (1 seul écran)"
             >
               {kioskMode ? '🔓 Complet' : '👴 Mode simple'}
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => setThemeMode((m) => (m === 'google-light' ? 'google-dark' : 'google-light'))}
+              title="Thème Google Clair / Sombre"
+            >
+              {themeMode === 'google-light' ? '🌙' : '☀️'}
             </button>
             <button
               className="btn btn-sm"

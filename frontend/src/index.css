@@ -5,6 +5,58 @@
    ========================================================================= */
 
 :root,
+[data-theme='google-light'] {
+  --bg-canvas: #f8f9fa;
+  --bg-surface: #eef3fc;
+  --bg-elevated: #ffffff;
+  --bg-glass: rgba(255, 255, 255, 0.94);
+  --text-primary: #1f1f1f;
+  --text-secondary: #444746;
+  --text-muted: #747775;
+  --accent: #0b57d0;
+  --accent-hover: #0842a0;
+  --accent-contrast: #ffffff;
+  --accent-soft: #d3e3fd;
+  --border-subtle: #e0e3e7;
+  --border-strong: #c4c7c5;
+  --success: #146c2e;
+  --success-hover: #0f5223;
+  --success-soft: #c4eed0;
+  --danger: #b3261e;
+  --danger-soft: #f9dedc;
+  --warning: #b06000;
+  --warning-soft: #feefc3;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 6px 20px rgba(11, 87, 208, 0.08), 0 2px 6px rgba(0, 0, 0, 0.06);
+  color-scheme: light;
+}
+
+[data-theme='google-dark'] {
+  --bg-canvas: #131314;
+  --bg-surface: #1e1f20;
+  --bg-elevated: #282a2c;
+  --bg-glass: rgba(30, 31, 32, 0.94);
+  --text-primary: #e3e3e3;
+  --text-secondary: #c4c7c5;
+  --text-muted: #8e918f;
+  --accent: #a8c7fa;
+  --accent-hover: #d3e3fd;
+  --accent-contrast: #062e6f;
+  --accent-soft: #0842a0;
+  --border-subtle: #333537;
+  --border-strong: #444746;
+  --success: #6dd58c;
+  --success-hover: #a8dab5;
+  --success-soft: #0f5223;
+  --danger: #f2b8b5;
+  --danger-soft: #601410;
+  --warning: #fdd663;
+  --warning-soft: #5f3c00;
+  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
 [data-theme='mediterranean-day'] {
   --bg-canvas: hsl(38, 32%, 96.5%);
   --bg-surface: hsl(38, 24%, 92.5%);
@@ -279,19 +331,19 @@ html, body {
   flex: 1;
 }
 
-/* Mobile Bottom Nav */
+/* Mobile Bottom Nav (Material 3 Navigation Bar) */
 .bottom-nav {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
   z-index: 45;
-  background: var(--bg-elevated);
-  border-top: 2px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: space-around;
-  padding: 6px 4px max(8px, env(safe-area-inset-bottom));
-  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.08);
+  padding: 8px 6px max(10px, env(safe-area-inset-bottom));
+  box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.06);
 }
 
 .bottom-nav-btn {
@@ -300,16 +352,17 @@ html, body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   background: transparent;
   border: none;
-  color: var(--text-muted);
-  font-size: 0.78rem;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
   font-weight: 700;
-  padding: 6px 4px;
-  border-radius: 12px;
+  padding: 6px 8px;
+  border-radius: 9999px;
   cursor: pointer;
   position: relative;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .bottom-nav-btn.active {
@@ -336,8 +389,8 @@ html, body {
 /* Cards & Containers */
 .card {
   background: var(--bg-elevated);
-  border: 1.5px solid var(--border-subtle);
-  border-radius: 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 24px;
   padding: 20px;
   box-shadow: var(--shadow-sm);
 }
@@ -370,21 +423,21 @@ html, body {
   }
 }
 
-/* Buttons */
+/* Material 3 Pill Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 10px 16px;
-  border-radius: 14px;
-  border: 1.5px solid var(--border-strong);
+  padding: 10px 18px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-weight: 700;
-  font-size: 0.95rem;
+  font-weight: 600;
+  font-size: 0.94rem;
   cursor: pointer;
-  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
   text-decoration: none;
   font-family: inherit;
 }
@@ -402,9 +455,11 @@ html, body {
   background: var(--accent);
   color: var(--accent-contrast);
   border-color: var(--accent);
+  box-shadow: 0 1px 3px rgba(11, 87, 208, 0.25);
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
+  box-shadow: 0 3px 8px rgba(11, 87, 208, 0.3);
 }
 
 .btn-success {
@@ -439,24 +494,24 @@ html, body {
 }
 
 .btn-sm {
-  padding: 7px 12px;
+  padding: 7px 14px;
   font-size: 0.85rem;
-  border-radius: 10px;
+  border-radius: 9999px;
 }
 
-/* Giant Senior Confirmation Button */
+/* Giant Senior Confirmation Button (Material 3 Pill) */
 .btn-giant-take {
   width: 100%;
   min-height: 70px;
   padding: 16px 24px;
-  font-size: 1.32rem;
-  font-weight: 900;
+  font-size: 1.28rem;
+  font-weight: 800;
   letter-spacing: 0.01em;
-  border-radius: 18px;
-  background: linear-gradient(135deg, #16a34a, #15803d);
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #1e8e3e, #146c2e);
   color: #ffffff;
-  border: 3px solid #86efac;
-  box-shadow: 0 10px 26px rgba(21, 128, 61, 0.35);
+  border: none;
+  box-shadow: 0 6px 20px rgba(20, 108, 46, 0.32);
   cursor: pointer;
   display: flex;
   align-items: center;
