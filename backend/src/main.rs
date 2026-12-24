@@ -1,4 +1,5 @@
 mod admin;
+mod ai;
 mod auth;
 mod care;
 mod crypto;
@@ -262,6 +263,10 @@ async fn main() {
         // APK Download
         .route("/download/apk-info", get(apk_info_handler))
         .route("/download/apk", get(download_apk_handler))
+        // AI Tasks (V2 synced from oussamma.tn SSO)
+        .route("/ai/scan-prescription", post(ai::scan_prescription_handler))
+        .route("/patients/{patient_id}/ai-insights", post(ai::patient_ai_insights_handler))
+        .route("/patients/{patient_id}/ai-ask", post(ai::patient_ai_ask_handler))
         // Super-Admin & Ecosystem Sync (SSO + AI Config V2)
         .route("/admin/overview", get(admin::get_admin_overview_handler))
         .route("/admin/sso", get(sync::get_sso_admin_handler).post(sync::upsert_sso_provider_handler))

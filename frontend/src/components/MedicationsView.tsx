@@ -75,6 +75,88 @@ export const MedicationsView: React.FC<Props> = ({
   const [pkIntervalMin, setPkIntervalMin] = useState(210); // 3h30 default
   const [pkCount, setPkCount] = useState(5);
 
+  // AI Prescription / Box Scanner
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanNotes, setScanNotes] = useState('');
+  const [scannedMeds, setScannedMeds] = useState<any[]>([]);
+
+  const handleScanFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setScanning(true);
+    setScanNotes('');
+    setScannedMeds([]);
+    try {
+      const compressed = await compressImageFile(file);
+      const b64: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(compressed);
+      });
+      const res = await apiFetch<{ result: { medications?: any[]; notes?: string } }>(
+        '/api/ai/scan-prescription',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            image_base64: b64,
+            mime_type: 'image/jpeg',
+            lang,
+          }),
+        },
+      );
+      const meds = Array.isArray(res.result?.medications) ? res.result.medications : [];
+      setScannedMeds(meds);
+      setScanNotes(res.result?.notes || '');
+      if (meds.length === 0) {
+        onToast('Aucun médicament détecté sur cette photo.');
+      }
+    } catch (err: any) {
+      onToast(err.message || 'Erreur lors de l’analyse IA');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleImportScanned = async (items: any[]) => {
+    if (items.length === 0) return;
+    setSaving(true);
+    try {
+      for (const m of items) {
+        const times = Array.isArray(m.schedule_times) && m.schedule_times.length > 0
+          ? m.schedule_times
+          : ['08:00'];
+        await apiFetch(`/api/patients/${patientId}/medications`, {
+          method: 'POST',
+          body: JSON.stringify({
+            name: String(m.name || 'Médicament').trim(),
+            dosage_label: String(m.dosage_label || '1 comprimé'),
+            quantity: Number(m.quantity) || 1,
+            unit: String(m.unit || 'comprimé'),
+            instructions: String(m.instructions || ''),
+            color_tag: '#2563eb',
+            pill_shape: 'round',
+            schedule_times: times,
+            days_of_week: [1, 2, 3, 4, 5, 6, 7],
+            grace_minutes: Number(m.grace_minutes) || 15,
+            active: true,
+            stock_remaining: null,
+            notes: 'Ajouté via Scan IA',
+          }),
+        });
+      }
+      setScanModalOpen(false);
+      setScannedMeds([]);
+      await onChanged();
+      onToast(`✅ ${items.length} médicament(s) ajouté(s) par l’IA !`);
+    } catch (err: any) {
+      onToast(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const openNew = () => {
     setEditingMed(null);
     setForm({ ...EMPTY_FORM, schedule_times: ['08:00', '12:00', '16:00', '20:00'] });
@@ -217,10 +299,23 @@ export const MedicationsView: React.FC<Props> = ({
           </div>
         </div>
         {canEdit && (
-          <button className="btn btn-primary" onClick={openNew}>
-            <PlusCircle size={20} />
-            {t(lang, 'addMedication')}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-soft"
+              onClick={() => {
+                setScannedMeds([]);
+                setScanNotes('');
+                setScanModalOpen(true);
+              }}
+            >
+              <Sparkles size={18} />
+              {lang === 'ar' ? 'مسح وصفة طبية (IA)' : 'Scanner ordonnance / boîte (IA)'}
+            </button>
+            <button className="btn btn-primary" onClick={openNew}>
+              <PlusCircle size={20} />
+              {t(lang, 'addMedication')}
+            </button>
+          </div>
         )}
       </div>
 
@@ -581,6 +676,98 @@ export const MedicationsView: React.FC<Props> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* AI Prescription / Medication Box Scanner Modal */}
+      {scanModalOpen && (
+        <div className="modal-backdrop" onClick={() => setScanModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Sparkles size={22} color="var(--accent)" />
+                {lang === 'ar' ? 'مسح وصفة طبية بالذكاء الاصطناعي' : 'Scanner une ordonnance ou boîte (IA)'}
+              </h2>
+              <button className="btn btn-sm btn-ghost" onClick={() => setScanModalOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <p style={{ color: 'var(--text-secondary)', marginTop: 0 }}>
+              Prenez en photo une ordonnance ou une boîte de médicament : l’IA synchronisée depuis <code>oussamma.tn</code> extrait automatiquement le nom, le dosage, les consignes et les horaires.
+            </p>
+
+            <label className="btn btn-primary" style={{ width: '100%', cursor: 'pointer', marginBottom: 16 }}>
+              <Camera size={20} />
+              {scanning ? 'Analyse IA en cours…' : 'Prendre / choisir une photo d’ordonnance'}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                disabled={scanning}
+                style={{ display: 'none' }}
+                onChange={handleScanFile}
+              />
+            </label>
+
+            {scanNotes && (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'var(--bg-surface)',
+                  fontSize: '0.9rem',
+                  marginBottom: 14,
+                }}
+              >
+                ℹ️ {scanNotes}
+              </div>
+            )}
+
+            {scannedMeds.length > 0 && (
+              <div>
+                <h3 style={{ marginTop: 0 }}>Médicaments détectés ({scannedMeds.length})</h3>
+                {scannedMeds.map((m, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      border: '1.5px solid var(--border-subtle)',
+                      borderRadius: 14,
+                      padding: 12,
+                      marginBottom: 10,
+                      background: 'var(--bg-canvas)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <strong>{m.name}</strong>
+                      <span className="badge badge-accent">{m.dosage_label}</span>
+                    </div>
+                    {m.instructions && (
+                      <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                        {m.instructions}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                      {(m.schedule_times || []).map((tm: string) => (
+                        <span key={tm} className="badge badge-neutral">
+                          🕒 {tm}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                <button
+                  className="btn btn-success"
+                  style={{ width: '100%', marginTop: 8 }}
+                  disabled={saving}
+                  onClick={() => handleImportScanned(scannedMeds)}
+                >
+                  ✅ Tout ajouter au traitement ({scannedMeds.length})
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

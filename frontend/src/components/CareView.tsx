@@ -8,11 +8,13 @@ import {
   Copy,
   FileText,
   KeyRound,
+  MessageCircle,
   PhoneCall,
   Pill,
   Printer,
   RefreshCw,
   Share2,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -53,6 +55,12 @@ export const CareView: React.FC<Props> = ({
   const [inviteAlerts, setInviteAlerts] = useState(true);
   const [copied, setCopied] = useState(false);
   const [report, setReport] = useState<HistoryResponse | null>(null);
+  const [aiInsights, setAiInsights] = useState<string>('');
+  const [aiInsightsLoading, setAiInsightsLoading] = useState(false);
+  const [aiChatPatient, setAiChatPatient] = useState<{ id: number; name: string } | null>(null);
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiAnswer, setAiAnswer] = useState('');
+  const [aiAskLoading, setAiAskLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newSeniorName, setNewSeniorName] = useState('');
   const [newSeniorPhone, setNewSeniorPhone] = useState('');
@@ -374,6 +382,17 @@ export const CareView: React.FC<Props> = ({
                   >
                     <Share2 size={15} />
                     Partager lien proche
+                  </button>
+                  <button
+                    className="btn btn-sm btn-soft"
+                    onClick={() => {
+                      setAiChatPatient({ id: card.patient.id, name: card.patient.display_name });
+                      setAiQuestion('');
+                      setAiAnswer('');
+                    }}
+                  >
+                    <Sparkles size={15} />
+                    Assistant IA
                   </button>
                 </div>
               </div>
@@ -707,16 +726,65 @@ export const CareView: React.FC<Props> = ({
                   Derniers {report.days} jours · Fuseau {report.patient.timezone}
                 </div>
               </div>
-              <div className="no-print" style={{ display: 'flex', gap: 8 }}>
+              <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-soft btn-sm"
+                  disabled={aiInsightsLoading}
+                  onClick={async () => {
+                    setAiInsightsLoading(true);
+                    setAiInsights('');
+                    try {
+                      const res = await apiFetch<{ analysis: string }>(
+                        `/api/patients/${report.patient.id}/ai-insights`,
+                        {
+                          method: 'POST',
+                          body: JSON.stringify({ lang }),
+                        },
+                      );
+                      setAiInsights(res.analysis);
+                    } catch (err: any) {
+                      onToast(err.message);
+                    } finally {
+                      setAiInsightsLoading(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={16} />
+                  {aiInsightsLoading ? 'Analyse IA…' : 'Analyser avec l’IA'}
+                </button>
                 <button className="btn btn-primary btn-sm" onClick={() => window.print()}>
                   <Printer size={16} />
                   {t(lang, 'printReport')}
                 </button>
-                <button className="btn btn-sm btn-ghost" onClick={() => setReport(null)}>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    setReport(null);
+                    setAiInsights('');
+                  }}
+                >
                   <X size={20} />
                 </button>
               </div>
             </div>
+
+            {aiInsights && (
+              <div
+                className="card"
+                style={{
+                  marginBottom: 16,
+                  background: 'var(--accent-soft)',
+                  borderColor: 'var(--accent)',
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                <div style={{ fontWeight: 800, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Sparkles size={18} color="var(--accent)" />
+                  Synthèse IA (Neurologue & Famille)
+                </div>
+                <div style={{ fontSize: '0.94rem' }}>{aiInsights}</div>
+              </div>
+            )}
 
             <div className="grid-3" style={{ marginBottom: 16 }}>
               <div className="card" style={{ padding: 14 }}>
@@ -786,6 +854,91 @@ export const CareView: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* AI Q&A Assistant Modal */}
+      {aiChatPatient && (
+        <div className="modal-backdrop" onClick={() => setAiChatPatient(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Sparkles size={22} color="var(--accent)" />
+                Assistant IA — {aiChatPatient.name}
+              </h2>
+              <button className="btn btn-sm btn-ghost" onClick={() => setAiChatPatient(null)}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+              {[
+                'Quand prendre les médicaments par rapport aux repas ?',
+                'Que faire si une dose a 30 min de retard ?',
+                'Résume le planning d’aujourd’hui simplement',
+              ].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setAiQuestion(q)}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!aiQuestion.trim()) return;
+                setAiAskLoading(true);
+                setAiAnswer('');
+                try {
+                  const res = await apiFetch<{ answer: string }>(
+                    `/api/patients/${aiChatPatient.id}/ai-ask`,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({ question: aiQuestion.trim(), lang }),
+                    },
+                  );
+                  setAiAnswer(res.answer);
+                } catch (err: any) {
+                  onToast(err.message);
+                } finally {
+                  setAiAskLoading(false);
+                }
+              }}
+            >
+              <div className="field">
+                <textarea
+                  rows={3}
+                  placeholder="Posez une question sur les horaires, repas, retards…"
+                  value={aiQuestion}
+                  onChange={(e) => setAiQuestion(e.target.value)}
+                />
+              </div>
+              <button className="btn btn-primary" type="submit" disabled={aiAskLoading}>
+                <MessageCircle size={18} />
+                {aiAskLoading ? 'Réflexion IA…' : 'Demander à l’IA'}
+              </button>
+            </form>
+
+            {aiAnswer && (
+              <div
+                style={{
+                  marginTop: 14,
+                  padding: 14,
+                  borderRadius: 14,
+                  background: 'var(--bg-surface)',
+                  whiteSpace: 'pre-wrap',
+                  fontSize: '0.95rem',
+                }}
+              >
+                {aiAnswer}
+              </div>
+            )}
           </div>
         </div>
       )}
